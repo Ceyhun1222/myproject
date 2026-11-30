@@ -514,9 +514,75 @@ async function startCamera() {
   }
 }
 
-/* ARKit has no web equivalent (FaceDetector is missing in Safari and many
-   WebViews), so readiness is approximated: skin-tone coverage inside the oval.
-   It gates the button the same way ARFaceTrackingConfiguration does on iOS. */
+/* ---------------- MediaPipe Face Landmarker (web analogue of ARKit) ----------------
+   ARFaceTrackingConfiguration has no direct web API. MediaPipe Face Landmarker is
+   the closest match: 478 landmarks, the same ARKit-52 blendshape vocabulary
+   (eyeBlinkLeft/Right, jawOpen, ...) and a 4x4 facial transformation matrix, so
+   the iOS readiness rules port one-to-one. */
+
+const MP_VERSION = "0.10.22-rc.20250304";
+const MP_WASM_BASE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@" + MP_VERSION + "/wasm";
+const MP_MODEL_URL =
+  "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+
+let faceLandmarker = null;
+let landmarkerPromise = null;
+let landmarkerFailed = false;
+let lastVideoTime = -1;
+let lastDetectAt = 0;
+let detectErrors = 0;
+
+async function loadFaceLandmarker() {
+  if (faceLandmarker) return faceLandmarker;
+  if (landmarkerFailed) return null;
+  if (landmarkerPromise) return landmarkerPromise;
+
+  landmarkerPromise = (async () => {
+    try {
+      const visionModule = await import(
+        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@" + MP_VERSION + "/vision_bundle.mjs"
+      );
+      const vision = await visionModule.FilesetResolver.forVisionTasks(MP_WASM_BASE);
+      const options = {
+        baseOptions: { modelAssetPath: MP_MODEL_URL, delegate: "GPU" },
+        runningMode: "VIDEO",
+        numFaces: 1,
+        outputFaceBlendshapes: true,
+        outputFacialTransformationMatrixes: true,
+      };
+      try {
+        faceLandmarker = await visionModule.FaceLandmarker.createFromOptions(vision, options);
+      } catch {
+        // Older GPUs / WebViews: retry on CPU before giving up.
+        faceLandmarker = await visionModule.FaceLandmarker.createFromOptions(vision, {
+          ...options,
+          baseOptions: { modelAssetPath: MP_MODEL_URL, delegate: "CPU" },
+        });
+      }
+      detectErrors = 0;
+      return faceLandmarker;
+    } catch {
+      landmarkerFailed = true;
+      return null;
+    }
+  })();
+
+  return landmarkerPromise;
+}
+
+/* A failed frame leaves the MediaPipe graph in an error state, so every later
+   frame fails too. Drop the instance and rebuild it on the next tick. */
+function resetFaceLandmarker() {
+  if (faceLandmarker && typeof faceLandmarker.close === "function") {
+    try { faceLandmarker.close(); } catch {}
+  }
+  faceLandmarker = null;
+  landmarkerPromise = null;
+  lastVideoTime = -1;
+}
+
+/* Fallback used only when the model cannot load (offline, old WebView):
+   skin-tone coverage inside the oval. Same statuses, coarser signal. */
 function skinRatioInOval() {
   const video = $("#camera");
   if (!video || video.readyState < 2 || !video.videoWidth) return 0;
@@ -549,6 +615,31 @@ function skinRatioInOval() {
   }
 }
 
+function blendshapeScore(categories, name) {
+  const item = categories.find((c) => c.categoryName === name);
+  return item ? item.score : 0;
+}
+
+/* Mirrors FaceTrackingView.Coordinator.evaluate: eyes open + frontal pose. */
+function evaluateFaceResult(result) {
+  if (!result || !result.faceLandmarks || !result.faceLandmarks.length) {
+    return { present: false, frontal: false, eyesOpen: false };
+  }
+  const categories = result.faceBlendshapes && result.faceBlendshapes[0]
+    ? result.faceBlendshapes[0].categories
+    : [];
+  const eyesOpen =
+    blendshapeScore(categories, "eyeBlinkLeft") < 0.5 &&
+    blendshapeScore(categories, "eyeBlinkRight") < 0.5;
+
+  let frontal = true;
+  const matrix = result.facialTransformationMatrixes && result.facialTransformationMatrixes[0];
+  if (matrix && matrix.data && matrix.data.length >= 16) {
+    frontal = isFrontal(matrix.data);
+  }
+  return { present: true, frontal, eyesOpen };
+}
+
 function setFaceState(next) {
   const changed = next !== faceState;
   faceState = next;
@@ -572,23 +663,75 @@ function updateScanAvailability() {
   $("#btn-scan").style.opacity = gated ? "0.55" : "1";
 }
 
+function applyReadiness(present, frontal, eyesOpen) {
+  if (!present) {
+    faceReadySince = null;
+    setFaceState("searching");
+    return;
+  }
+  if (!frontal || !eyesOpen) {
+    faceReadySince = null;
+    setFaceState("detected");
+    return;
+  }
+  if (faceReadySince === null) faceReadySince = Date.now();
+  if (Date.now() - faceReadySince > 400) setFaceState("ready");
+  else setFaceState("detected");
+}
+
+/* Pose gate is deliberately forgiving: a head that is roughly facing the
+   camera passes. Strict thresholds made the demo unusable on webcams. */
+function isFrontal(d) {
+  const fx = d[8], fy = d[9], fz = d[10];
+  const len = Math.hypot(fx, fy, fz) || 1;
+  return fz / len > 0.5 && Math.abs(fx) / len < 0.7 && Math.abs(fy) / len < 0.7;
+}
+
+async function trackFaceFrame() {
+  const video = $("#camera");
+  if (state.scanning || !cameraStream || !video) return;
+  // MediaPipe throws on a 0x0 frame and leaves the graph broken, so wait for
+  // real video data before touching the model.
+  if (video.readyState < 2 || !video.videoWidth) return;
+  const now = performance.now();
+  if (now - lastDetectAt < 100) return;
+
+  const landmarker = await loadFaceLandmarker();
+  if (!cameraStream || state.scanning) return;
+
+  if (landmarker) {
+    if (video.currentTime === lastVideoTime) return;
+    lastVideoTime = video.currentTime;
+    lastDetectAt = now;
+    try {
+      const result = landmarker.detectForVideo(video, now);
+      detectErrors = 0;
+      const verdict = evaluateFaceResult(result);
+      applyReadiness(verdict.present, verdict.frontal, verdict.eyesOpen);
+    } catch {
+      detectErrors++;
+      // The graph stays in an error state after a failed frame; rebuild it.
+      if (detectErrors >= 2) resetFaceLandmarker();
+      applyReadiness(false, false, false);
+    }
+    return;
+  }
+
+  // Model unavailable — coarse fallback so the demo still gates on a face.
+  lastDetectAt = now;
+  const ratio = skinRatioInOval();
+  applyReadiness(ratio > 0.16, true, true);
+}
+
 function startFaceTracking() {
   stopFaceTracking();
   faceReadySince = null;
+  lastVideoTime = -1;
+  lastDetectAt = 0;
   setFaceState("searching");
   updateScanAvailability();
-  faceTimer = setInterval(() => {
-    if (state.scanning || !cameraStream) return;
-    const ratio = skinRatioInOval();
-    if (ratio > 0.16) {
-      if (faceReadySince === null) faceReadySince = Date.now();
-      if (Date.now() - faceReadySince > 400) setFaceState("ready");
-      else setFaceState("detected");
-    } else {
-      faceReadySince = null;
-      setFaceState("searching");
-    }
-  }, 250);
+  loadFaceLandmarker();
+  faceTimer = setInterval(trackFaceFrame, 100);
 }
 
 function stopFaceTracking() {
@@ -597,6 +740,7 @@ function stopFaceTracking() {
     faceTimer = null;
   }
   faceReadySince = null;
+  lastVideoTime = -1;
   faceState = "searching";
   $("#oval-outline").classList.remove("is-ready");
   $("#face-status").classList.remove("is-ready");

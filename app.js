@@ -46,6 +46,9 @@ const STRINGS = {
     deleteAria: "Kartı sil",
     deleteConfirm: (masked) => `«${masked}» kartını silmək istəyirsiniz?`,
     cameraHint: "Kamera əlçatmazdır — simulyasiya ilə davam edilir",
+    faceSearching: "Üz axtarılır",
+    faceDetected: "Üzü çərçivədə saxlayın",
+    faceReady: "Hazırdır — davam edin",
     noBiometricHint: "Bu cihazda biometriya yoxdur — simulyasiya edilir",
     oldTelegramHint: "Telegram versiyanız biometriyanı dəstəkləmir — simulyasiya edilir",
     browserHint: "Brauzer rejimi: Face ID yalnız Telegram daxilində işləyir, indi simulyasiya edilir",
@@ -90,6 +93,9 @@ const STRINGS = {
     deleteAria: "Удалить карту",
     deleteConfirm: (masked) => `Удалить карту «${masked}»?`,
     cameraHint: "Камера недоступна — продолжаем с имитацией",
+    faceSearching: "Поиск лица",
+    faceDetected: "Держите лицо в рамке",
+    faceReady: "Готово — продолжайте",
     noBiometricHint: "На этом устройстве нет биометрии — используется имитация",
     oldTelegramHint: "Ваша версия Telegram не поддерживает биометрию — используется имитация",
     browserHint: "Режим браузера: Face ID работает только в Telegram, сейчас используется имитация",
@@ -461,8 +467,17 @@ function startBiometricFlow() {
 /* ---------------- camera (face framing, SIMA Imza style) ---------------- */
 
 let cameraStream = null;
+let faceTimer = null;
+let faceReadySince = null;
+let faceState = "searching";
+
+const FACE_SAMPLE_W = 48;
+const FACE_SAMPLE_H = 64;
+let faceCanvas = null;
+let faceCtx = null;
 
 function stopCamera() {
+  stopFaceTracking();
   if (cameraStream) {
     cameraStream.getTracks().forEach((track) => track.stop());
     cameraStream = null;
@@ -472,6 +487,7 @@ function stopCamera() {
   $("#camera-stage").classList.add("hidden");
   $("#scanner-fallback").classList.remove("hidden");
   $("#scan-line").classList.add("hidden");
+  $("#face-status").classList.add("hidden");
 }
 
 async function startCamera() {
@@ -489,6 +505,8 @@ async function startCamera() {
     await video.play().catch(() => {});
     $("#camera-stage").classList.remove("hidden");
     $("#scanner-fallback").classList.add("hidden");
+    $("#face-status").classList.remove("hidden");
+    startFaceTracking();
     return true;
   } catch {
     stopCamera();
@@ -496,11 +514,105 @@ async function startCamera() {
   }
 }
 
+/* ARKit has no web equivalent (FaceDetector is missing in Safari and many
+   WebViews), so readiness is approximated: skin-tone coverage inside the oval.
+   It gates the button the same way ARFaceTrackingConfiguration does on iOS. */
+function skinRatioInOval() {
+  const video = $("#camera");
+  if (!video || video.readyState < 2 || !video.videoWidth) return 0;
+  if (!faceCanvas) {
+    faceCanvas = document.createElement("canvas");
+    faceCanvas.width = FACE_SAMPLE_W;
+    faceCanvas.height = FACE_SAMPLE_H;
+    faceCtx = faceCanvas.getContext("2d", { willReadFrequently: true });
+  }
+  try {
+    faceCtx.drawImage(video, 0, 0, FACE_SAMPLE_W, FACE_SAMPLE_H);
+    const data = faceCtx.getImageData(0, 0, FACE_SAMPLE_W, FACE_SAMPLE_H).data;
+    let skin = 0;
+    let total = 0;
+    for (let y = 0; y < FACE_SAMPLE_H; y++) {
+      for (let x = 0; x < FACE_SAMPLE_W; x++) {
+        const dx = (x + 0.5) / FACE_SAMPLE_W - 0.5;
+        const dy = (y + 0.5) / FACE_SAMPLE_H - 0.5;
+        if ((dx * dx) / 0.09 + (dy * dy) / 0.16 > 1) continue;
+        const i = (y * FACE_SAMPLE_W + x) * 4;
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        total++;
+        const max = Math.max(r, g, b), min = Math.min(r, g, b);
+        if (r > 70 && g > 30 && b > 15 && r > g && r > b && max - min > 12 && r - g > 8) skin++;
+      }
+    }
+    return total ? skin / total : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function setFaceState(next) {
+  const changed = next !== faceState;
+  faceState = next;
+  const status = $("#face-status");
+  const text = $("#face-status-text");
+  const outline = $("#oval-outline");
+  if (!status || !text || !outline) return;
+  const ready = next === "ready";
+  outline.classList.toggle("is-ready", ready);
+  status.classList.toggle("is-ready", ready);
+  if (changed) {
+    text.textContent = ready ? t("faceReady") : next === "detected" ? t("faceDetected") : t("faceSearching");
+  }
+  updateScanAvailability();
+}
+
+function updateScanAvailability() {
+  if (state.scanning) return;
+  const gated = cameraStream && faceState !== "ready";
+  $("#btn-scan").disabled = !!gated;
+  $("#btn-scan").style.opacity = gated ? "0.55" : "1";
+}
+
+function startFaceTracking() {
+  stopFaceTracking();
+  faceReadySince = null;
+  setFaceState("searching");
+  updateScanAvailability();
+  faceTimer = setInterval(() => {
+    if (state.scanning || !cameraStream) return;
+    const ratio = skinRatioInOval();
+    if (ratio > 0.16) {
+      if (faceReadySince === null) faceReadySince = Date.now();
+      if (Date.now() - faceReadySince > 400) setFaceState("ready");
+      else setFaceState("detected");
+    } else {
+      faceReadySince = null;
+      setFaceState("searching");
+    }
+  }, 250);
+}
+
+function stopFaceTracking() {
+  if (faceTimer) {
+    clearInterval(faceTimer);
+    faceTimer = null;
+  }
+  faceReadySince = null;
+  faceState = "searching";
+  $("#oval-outline").classList.remove("is-ready");
+  $("#face-status").classList.remove("is-ready");
+}
+
 function applyFaceCopy() {
   $("#bio-title").textContent = t("bioTitle");
   $("#bio-prompt").textContent = t("bioPrompt");
   $("#bio-icon").querySelector("use").setAttribute("href", "#i-faceid");
   if (!state.scanning) $("#scan-label").textContent = t("scanCta");
+  const text = $("#face-status-text");
+  if (text) {
+    text.textContent = faceState === "ready" ? t("faceReady")
+      : faceState === "detected" ? t("faceDetected")
+      : t("faceSearching");
+  }
 }
 
 function setScanning(on) {
@@ -510,6 +622,7 @@ function setScanning(on) {
   $("#scan-line").classList.toggle("hidden", !on);
   $("#btn-scan").disabled = on;
   $("#btn-bio-back").disabled = on;
+  if (!on) updateScanAvailability();
 }
 
 function showError(message) {

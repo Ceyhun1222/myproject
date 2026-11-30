@@ -349,7 +349,23 @@ body.splash-active, html.splash-active { overflow: hidden; }
   border: 3px solid rgba(255, 255, 255, 0.92);
   border-radius: 50%;
   box-shadow: 0 0 24px rgba(0, 194, 209, 0.35), inset 0 0 24px rgba(0, 0, 0, 0.15);
+  transition: border-color .2s ease, box-shadow .2s ease;
 }
+.oval-outline.is-ready {
+  border-color: var(--success);
+  box-shadow: 0 0 28px rgba(34, 197, 94, 0.55), inset 0 0 24px rgba(0, 0, 0, 0.15);
+}
+.face-status {
+  position: absolute; left: 50%; bottom: 14px;
+  transform: translateX(-50%);
+  display: flex; align-items: center; gap: 6px;
+  padding: 6px 12px; border-radius: 999px;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff; font-size: 11px; font-weight: 600;
+  white-space: nowrap;
+}
+.face-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warning); }
+.face-status.is-ready .face-dot { background: var(--success); }
 .scan-line {
   position: absolute; left: 34px; right: 34px; height: 2px;
   background: linear-gradient(90deg, transparent, #7FFFD4, transparent);

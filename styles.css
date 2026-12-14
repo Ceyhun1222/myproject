@@ -376,6 +376,23 @@ body.splash-active, html.splash-active { overflow: hidden; }
   50% { top: 296px; opacity: 1; }
 }
 
+.capture-progress {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  margin-bottom: 14px;
+}
+.capture-segments { display: flex; gap: 5px; }
+.capture-segment {
+  width: 22px; height: 4px; border-radius: 2px;
+  background: var(--border);
+  transition: background-color .18s ease;
+}
+.capture-segment.is-filled { background: var(--primary); }
+.capture-segment.is-ready { background: var(--success); }
+.capture-progress-label {
+  font-size: 11px; font-weight: 600; color: var(--text-muted);
+  min-width: 26px; text-align: left;
+}
+
 .scanner-fallback { position: relative; display: grid; place-items: center; width: 320px; height: 320px; }
 .ring {
   position: absolute; border-radius: 50%;

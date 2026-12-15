@@ -7,6 +7,15 @@ const $ = (sel) => document.querySelector(sel);
 
 const STORAGE_KEY = "simapay.cards.v1";
 const LANG_KEY = "simapay.lang.v1";
+const PROFILE_KEY = "simapay.profile.v1";
+/* Backend base URL. Override at deploy time or via ?api= query for local testing. */
+const API_BASE = (() => {
+  try {
+    const fromQuery = new URLSearchParams(location.search).get("api");
+    if (fromQuery) return fromQuery.replace(/\/$/, "");
+  } catch {}
+  return "http://localhost:5282";
+})();
 
 /* ---------------- i18n ---------------- */
 
@@ -58,6 +67,25 @@ const STRINGS = {
     faceMoving: "Hərəkətsiz qalın",
     faceHold: "Saxlayın…",
     faceProgress: (n, total) => `${n}/${total}`,
+    profileTitle: "Profiliniz",
+    profileSub: "Biometrik təsdiq tamamlandı — məlumatlarınızı doldurun",
+    profileVerified: "Biometriya təsdiqləndi",
+    fieldFirstName: "Ad",
+    fieldLastName: "Soyad",
+    fieldEmail: "E-poçt",
+    fieldPhone: "Mobil nömrə",
+    firstNamePlaceholder: "Adınız",
+    lastNamePlaceholder: "Soyadınız",
+    emailPlaceholder: "ad@example.com",
+    phonePlaceholder: "50 123 45 67",
+    profileSave: "Yadda saxla",
+    profileSkip: "Keç",
+    profileSaved: "Profil yadda saxlanıldı",
+    profileSavedLocal: "Profil cihazda saxlanıldı — server əlçatmazdır",
+    profileSaveFailed: "Profil saxlanıla bilmədi",
+    profileErrName: "Ad və soyad daxil edin",
+    profileErrEmail: "E-poçt düzgün deyil",
+    profileErrPhone: "Nömrə 9 rəqəmdən ibarət olmalıdır",
     noBiometricHint: "Bu cihazda biometriya yoxdur — simulyasiya edilir",
     oldTelegramHint: "Telegram versiyanız biometriyanı dəstəkləmir — simulyasiya edilir",
     browserHint: "Brauzer rejimi: Face ID yalnız Telegram daxilində işləyir, indi simulyasiya edilir",
@@ -114,6 +142,25 @@ const STRINGS = {
     faceMoving: "Не двигайтесь",
     faceHold: "Держите…",
     faceProgress: (n, total) => `${n}/${total}`,
+    profileTitle: "Ваш профиль",
+    profileSub: "Биометрия подтверждена — заполните свои данные",
+    profileVerified: "Биометрия подтверждена",
+    fieldFirstName: "Имя",
+    fieldLastName: "Фамилия",
+    fieldEmail: "Email",
+    fieldPhone: "Мобильный номер",
+    firstNamePlaceholder: "Ваше имя",
+    lastNamePlaceholder: "Ваша фамилия",
+    emailPlaceholder: "name@example.com",
+    phonePlaceholder: "50 123 45 67",
+    profileSave: "Сохранить",
+    profileSkip: "Пропустить",
+    profileSaved: "Профиль сохранён",
+    profileSavedLocal: "Профиль сохранён на устройстве — сервер недоступен",
+    profileSaveFailed: "Не удалось сохранить профиль",
+    profileErrName: "Введите имя и фамилию",
+    profileErrEmail: "Некорректный email",
+    profileErrPhone: "Номер должен содержать 9 цифр",
     noBiometricHint: "На этом устройстве нет биометрии — используется имитация",
     oldTelegramHint: "Ваша версия Telegram не поддерживает биометрию — используется имитация",
     browserHint: "Режим браузера: Face ID работает только в Telegram, сейчас используется имитация",
@@ -173,6 +220,7 @@ function setLanguage(next) {
   renderHome();
   updatePreview();
   applyFaceCopy();
+  renderPhoneMenu();
   hapticImpact("light");
 }
 
@@ -293,6 +341,8 @@ function handleBack() {
     stopCamera();
     showScreen("add");
   } else if (active.id === "screen-add") {
+    showScreen("home");
+  } else if (active.id === "screen-profile") {
     showScreen("home");
   }
 }
@@ -493,6 +543,27 @@ const FACE_SAMPLE_W = 48;
 const FACE_SAMPLE_H = 64;
 let faceCanvas = null;
 let faceCtx = null;
+/* JPEG data URL captured when the face gate becomes ready; used as the avatar. */
+let capturedPhoto = null;
+
+/* Grabs a frame from the live video, cropped to the face area, as a JPEG data URL. */
+function captureProfilePhoto() {
+  const video = $("#camera");
+  if (!video || video.readyState < 2 || !video.videoWidth) return null;
+  try {
+    const size = Math.min(video.videoWidth, video.videoHeight);
+    const sx = (video.videoWidth - size) / 2;
+    const sy = (video.videoHeight - size) * 0.18;
+    const canvas = document.createElement("canvas");
+    canvas.width = 320;
+    canvas.height = 320;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(video, sx, sy, size, size, 0, 0, 320, 320);
+    return canvas.toDataURL("image/jpeg", 0.8);
+  } catch {
+    return null;
+  }
+}
 
 function stopCamera() {
   stopFaceTracking();
@@ -701,6 +772,8 @@ function renderCaptureProgress(snapshot) {
 function applyCaptureSnapshot(snapshot) {
   renderCaptureProgress(snapshot);
   if (snapshot.ready) {
+    // Freeze the frame that passed the gate; it becomes the profile avatar.
+    if (!capturedPhoto) capturedPhoto = captureProfilePhoto();
     setFaceState("ready", "ok");
   } else if (snapshot.count === 0) {
     setFaceState(snapshot.reason === "face_missing" ? "searching" : "detected", snapshot.reason);
@@ -758,6 +831,7 @@ async function trackFaceFrame() {
 function startFaceTracking() {
   stopFaceTracking();
   lastFramePoints = null;
+  capturedPhoto = null;
   lastVideoTime = -1;
   lastDetectAt = 0;
   if (captureGate) captureGate.reset();
@@ -943,8 +1017,278 @@ function finishFlow() {
   state.pending = null;
   resetForm();
   renderHome();
-  showScreen("home");
+  // After biometrics the user lands on the profile screen, not the home list.
+  openProfile();
 }
+
+/* ---------------- profile (after biometrics) ----------------
+   The backend (backend/SimaPay.Api) stores firstName/lastName/email/phone.
+   When it is unreachable the profile is kept on the device so the demo flows. */
+
+const COUNTRIES = [
+  { code: "AZ", dial: "+994", flag: "🇦🇿", name: "Azərbaycan", digits: 9 },
+  { code: "TR", dial: "+90", flag: "🇹🇷", name: "Türkiyə", digits: 10 },
+  { code: "RU", dial: "+7", flag: "🇷🇺", name: "Rusiya", digits: 10 },
+  { code: "GE", dial: "+995", flag: "🇬🇪", name: "Gürcüstan", digits: 9 },
+  { code: "KZ", dial: "+7", flag: "🇰🇿", name: "Qazaxıstan", digits: 10 },
+  { code: "US", dial: "+1", flag: "🇺🇸", name: "ABŞ", digits: 10 },
+  { code: "GB", dial: "+44", flag: "🇬🇧", name: "Böyük Britaniya", digits: 10 },
+  { code: "DE", dial: "+49", flag: "🇩🇪", name: "Almaniya", digits: 11 },
+];
+
+let selectedCountry = COUNTRIES[0];
+
+function loadProfile() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PROFILE_KEY) || "null");
+    return saved && typeof saved === "object" ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveProfileLocal(profile) {
+  try { localStorage.setItem(PROFILE_KEY, JSON.stringify(profile)); } catch {}
+}
+
+function profileInitials(first, last) {
+  const a = (first || "").trim().charAt(0);
+  const b = (last || "").trim().charAt(0);
+  const initials = (a + b).toUpperCase();
+  return initials || "?";
+}
+
+function renderProfileAvatar(first, last) {
+  const img = $("#profile-avatar-img");
+  const initials = $("#profile-avatar-initials");
+  const photo = capturedPhoto || (loadProfile() && loadProfile().photo) || null;
+  if (photo) {
+    img.src = photo;
+    img.classList.remove("hidden");
+    initials.classList.add("hidden");
+  } else {
+    img.classList.add("hidden");
+    initials.textContent = profileInitials(first, last);
+    initials.classList.remove("hidden");
+  }
+}
+
+function renderPhoneMenu() {
+  const menu = $("#phone-menu");
+  menu.innerHTML = "";
+  COUNTRIES.forEach((c) => {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "phone-menu-item" + (c.code === selectedCountry.code ? " is-selected" : "");
+    item.setAttribute("role", "option");
+    item.innerHTML =
+      `<span class="phone-flag">${c.flag}</span>` +
+      `<span class="phone-dial">${c.dial}</span>` +
+      `<span class="phone-country">${c.name}</span>`;
+    item.addEventListener("click", () => {
+      selectedCountry = c;
+      $("#phone-flag").textContent = c.flag;
+      $("#phone-dial").textContent = c.dial;
+      closePhoneMenu();
+      updateProfileValidity();
+      hapticImpact("light");
+    });
+    menu.appendChild(item);
+  });
+}
+
+function openPhoneMenu() {
+  renderPhoneMenu();
+  $("#phone-menu").classList.remove("hidden");
+  $("#phone-code-btn").setAttribute("aria-expanded", "true");
+}
+
+function closePhoneMenu() {
+  $("#phone-menu").classList.add("hidden");
+  $("#phone-code-btn").setAttribute("aria-expanded", "false");
+}
+
+function togglePhoneMenu() {
+  const expanded = $("#phone-code-btn").getAttribute("aria-expanded") === "true";
+  if (expanded) closePhoneMenu();
+  else openPhoneMenu();
+}
+
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/;
+
+function profileFieldValues() {
+  return {
+    firstName: $("#inp-first").value.trim(),
+    lastName: $("#inp-last").value.trim(),
+    email: $("#inp-email").value.trim(),
+    phoneDigits: digitsOf($("#inp-phone").value),
+  };
+}
+
+function profileErrors() {
+  const v = profileFieldValues();
+  const errors = {};
+  if (!v.firstName || !v.lastName) errors.name = t("profileErrName");
+  if (!EMAIL_RE.test(v.email)) errors.email = t("profileErrEmail");
+  if (v.phoneDigits.length !== selectedCountry.digits) errors.phone = t("profileErrPhone");
+  return errors;
+}
+
+function updateProfileValidity() {
+  const errors = profileErrors();
+  $("#btn-profile-save").disabled = Object.keys(errors).length > 0;
+}
+
+function showProfileError(message) {
+  const el = $("#profile-error");
+  if (!message) {
+    el.textContent = "";
+    el.classList.add("hidden");
+  } else {
+    el.textContent = message;
+    el.classList.remove("hidden");
+  }
+}
+
+function showProfileHint(message) {
+  const el = $("#profile-hint");
+  if (!message) {
+    el.textContent = "";
+    el.classList.add("hidden");
+  } else {
+    el.textContent = message;
+    el.classList.remove("hidden");
+  }
+}
+
+function applyProfileCopy() {
+  const text = $("#profile-avatar-initials");
+  if (text && text.classList.contains("hidden") === false) {
+    const v = profileFieldValues();
+    text.textContent = profileInitials(v.firstName, v.lastName);
+  }
+}
+
+function openProfile() {
+  const saved = loadProfile();
+  selectedCountry = COUNTRIES[0];
+  $("#phone-flag").textContent = selectedCountry.flag;
+  $("#phone-dial").textContent = selectedCountry.dial;
+  closePhoneMenu();
+  showProfileError(null);
+  showProfileHint(null);
+  $("#profile-spinner").classList.add("hidden");
+
+  if (saved) {
+    $("#inp-first").value = saved.firstName || "";
+    $("#inp-last").value = saved.lastName || "";
+    $("#inp-email").value = saved.email || "";
+    const national = (saved.phone || "").replace(selectedCountry.dial, "");
+    $("#inp-phone").value = national;
+  } else {
+    $("#inp-first").value = "";
+    $("#inp-last").value = "";
+    $("#inp-email").value = "";
+    $("#inp-phone").value = "";
+  }
+
+  renderProfileAvatar($("#inp-first").value, $("#inp-last").value);
+  updateProfileValidity();
+  showScreen("profile");
+}
+
+async function submitProfile() {
+  const errors = profileErrors();
+  if (Object.keys(errors).length > 0) {
+    showProfileError(Object.values(errors)[0]);
+    return;
+  }
+
+  const v = profileFieldValues();
+  const phone = selectedCountry.dial + v.phoneDigits;
+  const profile = {
+    firstName: v.firstName,
+    lastName: v.lastName,
+    email: v.email,
+    phone,
+    photo: capturedPhoto || (loadProfile() && loadProfile().photo) || null,
+    savedAt: new Date().toISOString(),
+  };
+
+  $("#btn-profile-save").disabled = true;
+  $("#profile-spinner").classList.remove("hidden");
+  showProfileError(null);
+  showProfileHint(null);
+
+  try {
+    const res = await fetch(API_BASE + "/api/profiles", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        firstName: v.firstName,
+        lastName: v.lastName,
+        email: v.email,
+        phone,
+      }),
+    });
+    if (res.status === 201) {
+      const created = await res.json();
+      profile.id = created.id;
+      saveProfileLocal(profile);
+      showProfileHint(t("profileSaved"));
+      hapticNotify("success");
+    } else if (res.status === 409) {
+      // Already registered — keep the local copy, treat as success.
+      saveProfileLocal(profile);
+      showProfileHint(t("profileSaved"));
+      hapticNotify("success");
+    } else {
+      const body = await res.json().catch(() => ({}));
+      const firstError = body && body.errors ? Object.values(body.errors)[0] : null;
+      throw new Error(firstError || t("profileSaveFailed"));
+    }
+  } catch (err) {
+    // Backend unreachable or rejected — keep the profile on the device.
+    saveProfileLocal(profile);
+    showProfileHint(t("profileSavedLocal"));
+    hapticNotify("warning");
+  } finally {
+    $("#profile-spinner").classList.add("hidden");
+    updateProfileValidity();
+    renderProfileAvatar(v.firstName, v.lastName);
+  }
+
+  setTimeout(() => {
+    showScreen("home");
+    renderHome();
+  }, 900);
+}
+
+function skipProfile() {
+  hapticImpact("light");
+  showScreen("home");
+  renderHome();
+}
+
+$("#btn-profile-back").addEventListener("click", skipProfile);
+$("#btn-profile-skip").addEventListener("click", skipProfile);
+$("#btn-profile-save").addEventListener("click", submitProfile);
+$("#phone-code-btn").addEventListener("click", togglePhoneMenu);
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#phone-code-btn") && !e.target.closest("#phone-menu")) closePhoneMenu();
+});
+
+["#inp-first", "#inp-last", "#inp-email", "#inp-phone"].forEach((sel) => {
+  $(sel).addEventListener("input", () => {
+    if (sel === "#inp-phone") {
+      const v = $("#inp-phone");
+      v.value = digitsOf(v.value).slice(0, selectedCountry.digits);
+    }
+    showProfileError(null);
+    updateProfileValidity();
+    renderProfileAvatar($("#inp-first").value, $("#inp-last").value);
+  });
+});
 
 $("#btn-scan").addEventListener("click", async () => {
   if (state.scanning) return;

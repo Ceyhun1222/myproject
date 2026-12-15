@@ -25,6 +25,7 @@
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></symbol>
     <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/></symbol>
     <symbol id="i-touchid" viewBox="0 0 24 24"><path d="M12 10v4a8 8 0 0 0 2.5 5.8M12 3a9 9 0 0 0-9 9v2M12 6.5a5.5 5.5 0 0 0-5.5 5.5v1.5M12 21a6 6 0 0 1-2-1.5M15.5 8.3A5.5 5.5 0 0 1 17.5 12v3M21 14v-2a9 9 0 0 0-5-8.1"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
   </defs>
 </svg>
 
@@ -200,6 +201,70 @@
         <span id="scan-label" data-i18n="scanCta">Üz tanınmasına başla</span>
       </button>
       <p class="bio-hint hidden" id="bio-hint"></p>
+    </div>
+  </section>
+
+  <!-- ============ PROFILE (after biometrics) ============ -->
+  <section id="screen-profile" class="screen">
+    <header class="topbar">
+      <button class="btn-round" id="btn-profile-back" aria-label="Geri" data-i18n-aria="back"><svg class="icon"><use href="#i-chevron-left"/></svg></button>
+      <img src="assets/logo.png" alt="" class="logo logo-sm">
+      <span class="btn-round-spacer"></span>
+    </header>
+
+    <div class="profile-body">
+      <h1 class="profile-title" data-i18n="profileTitle">Profiliniz</h1>
+      <p class="profile-sub" data-i18n="profileSub">Biometrik təsdiq tamamlandı — məlumatlarınızı doldurun</p>
+
+      <div class="profile-avatar-wrap">
+        <div class="profile-avatar" id="profile-avatar">
+          <img id="profile-avatar-img" class="hidden" alt="">
+          <span id="profile-avatar-initials" class="profile-avatar-initials">?</span>
+        </div>
+        <div class="profile-verified">
+          <svg class="icon"><use href="#i-shield-check"/></svg>
+          <span data-i18n="profileVerified">Biometriya təsdiqləndi</span>
+        </div>
+      </div>
+
+      <div class="profile-form">
+        <label class="field-label" for="inp-first" data-i18n="fieldFirstName">Ad</label>
+        <div class="field">
+          <input id="inp-first" class="field-input" type="text" autocomplete="given-name" data-i18n-placeholder="firstNamePlaceholder" placeholder="Adınız">
+        </div>
+
+        <label class="field-label" for="inp-last" data-i18n="fieldLastName">Soyad</label>
+        <div class="field">
+          <input id="inp-last" class="field-input" type="text" autocomplete="family-name" data-i18n-placeholder="lastNamePlaceholder" placeholder="Soyadınız">
+        </div>
+
+        <label class="field-label" for="inp-email" data-i18n="fieldEmail">E-poçt</label>
+        <div class="field">
+          <input id="inp-email" class="field-input" type="email" inputmode="email" autocomplete="email" data-i18n-placeholder="emailPlaceholder" placeholder="ad@example.com">
+        </div>
+
+        <label class="field-label" for="inp-phone" data-i18n="fieldPhone">Mobil nömrə</label>
+        <div class="phone-row">
+          <button type="button" class="phone-code" id="phone-code-btn" aria-haspopup="listbox" aria-expanded="false">
+            <span class="phone-flag" id="phone-flag">🇦🇿</span>
+            <span class="phone-dial" id="phone-dial">+994</span>
+            <svg class="icon phone-caret"><use href="#i-chevron-down"/></svg>
+          </button>
+          <div class="field phone-field">
+            <input id="inp-phone" class="field-input" type="tel" inputmode="numeric" autocomplete="tel-national" data-i18n-placeholder="phonePlaceholder" placeholder="50 123 45 67">
+          </div>
+        </div>
+        <div class="phone-menu hidden" id="phone-menu" role="listbox"></div>
+      </div>
+
+      <p class="profile-error hidden" id="profile-error"></p>
+      <p class="profile-hint hidden" id="profile-hint"></p>
+
+      <button class="btn btn-primary btn-cta" id="btn-profile-save" disabled>
+        <span class="spinner hidden" id="profile-spinner"></span>
+        <span data-i18n="profileSave">Yadda saxla</span>
+      </button>
+      <button class="btn btn-ghost profile-skip" id="btn-profile-skip" data-i18n="profileSkip">Keç</button>
     </div>
   </section>
 

@@ -482,3 +482,4 @@ body.splash-active, html.splash-active { overflow: hidden; }
   font-weight: 600; padding: 12px;
 }
 .profile-skip:active { transform: scale(.985); }
+.card-edit { margin-left: 8px; }

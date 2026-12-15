@@ -26,6 +26,7 @@
     <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/></symbol>
     <symbol id="i-touchid" viewBox="0 0 24 24"><path d="M12 10v4a8 8 0 0 0 2.5 5.8M12 3a9 9 0 0 0-9 9v2M12 6.5a5.5 5.5 0 0 0-5.5 5.5v1.5M12 21a6 6 0 0 1-2-1.5M15.5 8.3A5.5 5.5 0 0 1 17.5 12v3M21 14v-2a9 9 0 0 0-5-8.1"/></symbol>
     <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></symbol>
   </defs>
 </svg>
 
@@ -88,8 +89,8 @@
     </header>
 
     <div class="add-body">
-      <h1 class="page-title" data-i18n="pageTitle">Yeni kart</h1>
-      <p class="page-sub" data-i18n="pageSub">Kart məlumatlarını daxil edin</p>
+      <h1 class="page-title" id="page-title" data-i18n="pageTitle">Yeni kart</h1>
+      <p class="page-sub" id="page-sub" data-i18n="pageSub">Kart məlumatlarını daxil edin</p>
 
       <div id="preview" class="card-preview is-inactive">
         <div class="card-blob"></div>
@@ -141,7 +142,7 @@
       </div>
 
       <button class="btn btn-primary btn-cta" id="btn-continue" disabled>
-        <span data-i18n="continue">Davam et</span>
+        <span id="btn-continue-label" data-i18n="continue">Davam et</span>
         <svg class="icon"><use href="#i-arrow-right"/></svg>
       </button>
     </div>

@@ -86,6 +86,18 @@ const STRINGS = {
     profileErrName: "Ad və soyad daxil edin",
     profileErrEmail: "E-poçt düzgün deyil",
     profileErrPhone: "Nömrə 9 rəqəmdən ibarət olmalıdır",
+    editAria: "Kartı dəyiş",
+    editTitle: "Kartı dəyiş",
+    editSub: "Məlumatları yeniləyin",
+    editSave: "Yadda saxla",
+    editNoChanges: "Dəyişiklik yoxdur",
+    editSaved: "Kart yeniləndi",
+    editVerifyTitle: "Şəxsiyyətin təsdiqi",
+    editVerifyPrompt: "Kartı dəyişmək üçün üzünüzü təsdiqləyin",
+    editVerifyCta: "Üzü təsdiqlə",
+    editMismatch: "Üz profildəki foto ilə uyğun gəlmir — yenidən cəhd edin",
+    editNoPhoto: "Profildə foto yoxdur — yoxlama keçildi",
+    editChangedNeedBio: "Dəyişiklikləri təsdiqləmək üçün üzünüzü skan edin",
     noBiometricHint: "Bu cihazda biometriya yoxdur — simulyasiya edilir",
     oldTelegramHint: "Telegram versiyanız biometriyanı dəstəkləmir — simulyasiya edilir",
     browserHint: "Brauzer rejimi: Face ID yalnız Telegram daxilində işləyir, indi simulyasiya edilir",
@@ -161,6 +173,18 @@ const STRINGS = {
     profileErrName: "Введите имя и фамилию",
     profileErrEmail: "Некорректный email",
     profileErrPhone: "Номер должен содержать 9 цифр",
+    editAria: "Изменить карту",
+    editTitle: "Изменить карту",
+    editSub: "Обновите данные",
+    editSave: "Сохранить",
+    editNoChanges: "Изменений нет",
+    editSaved: "Карта обновлена",
+    editVerifyTitle: "Подтверждение личности",
+    editVerifyPrompt: "Подтвердите лицо, чтобы изменить карту",
+    editVerifyCta: "Подтвердить лицо",
+    editMismatch: "Лицо не совпадает с фото в профиле — попробуйте снова",
+    editNoPhoto: "В профиле нет фото — проверка пропущена",
+    editChangedNeedBio: "Отсканируйте лицо, чтобы подтвердить изменения",
     noBiometricHint: "На этом устройстве нет биометрии — используется имитация",
     oldTelegramHint: "Ваша версия Telegram не поддерживает биометрию — используется имитация",
     browserHint: "Режим браузера: Face ID работает только в Telegram, сейчас используется имитация",
@@ -229,6 +253,10 @@ const state = {
   pending: null,
   scanning: false,
   scanToken: 0,
+  /* Biometric mode: "add" (new card), "verify" (identity check before edit),
+     "edit" (confirm changed card values). */
+  bioMode: "add",
+  editCardId: null,
 };
 
 /* ---------------- formatters (CardFormatter.swift) ---------------- */
@@ -339,9 +367,15 @@ function handleBack() {
     if (state.scanning) return;
     state.scanToken++;
     stopCamera();
-    showScreen("add");
+    // A cancelled verification returns to the list, not the add form.
+    if (state.bioMode === "verify" || state.bioMode === "edit") {
+      closeEditCard();
+    } else {
+      showScreen("add");
+    }
   } else if (active.id === "screen-add") {
-    showScreen("home");
+    if (state.editingCard) closeEditCard();
+    else showScreen("home");
   } else if (active.id === "screen-profile") {
     showScreen("home");
   }
@@ -373,7 +407,7 @@ function cardElement(card) {
 
   const actions = document.createElement("div");
   actions.className = "card-actions";
-  actions.append(status, deleteButton(card.id));
+  actions.append(status, editButton(card.id), deleteButton(card.id));
   top.append(logo, actions);
 
   const number = document.createElement("div");
@@ -400,6 +434,21 @@ function cardElement(card) {
   inner.append(top, number, bottom);
   el.append(blob, inner);
   return el;
+}
+
+function editButton(cardId) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "card-delete card-edit";
+  button.setAttribute("aria-label", t("editAria"));
+  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  icon.setAttribute("class", "icon");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", "#i-pencil");
+  icon.appendChild(use);
+  button.appendChild(icon);
+  button.addEventListener("click", () => startEditVerification(cardId));
+  return button;
 }
 
 function deleteButton(cardId) {
@@ -513,14 +562,30 @@ inpCvv.addEventListener("input", () => {
 
 $("#btn-continue").addEventListener("click", () => {
   if ($("#btn-continue").disabled) return;
-  state.pending = { number: inpNumber.value, expiry: inpExpiry.value, cvv: inpCvv.value };
   hapticImpact("light");
-  startBiometricFlow();
+
+  // Editing an existing card: unchanged values save without biometrics;
+  // changed values require another face pass that also refreshes the photo.
+  if (state.editingCard) {
+    if (!cardValuesChanged()) {
+      closeEditCard();
+      hapticNotify("success");
+      showProfileHint(t("editNoChanges"));
+      return;
+    }
+    showHint(t("editChangedNeedBio"));
+    startBiometricFlow("edit");
+    return;
+  }
+
+  state.pending = { number: inpNumber.value, expiry: inpExpiry.value, cvv: inpCvv.value };
+  startBiometricFlow("add");
 });
 
 /* ---------------- biometric flow ---------------- */
 
-function startBiometricFlow() {
+function startBiometricFlow(mode) {
+  state.bioMode = mode || "add";
   state.scanning = false;
   state.scanToken++;
   showError(null);
@@ -545,6 +610,52 @@ let faceCanvas = null;
 let faceCtx = null;
 /* JPEG data URL captured when the face gate becomes ready; used as the avatar. */
 let capturedPhoto = null;
+/* Normalized face geometry (landmarks relative to interocular distance) captured
+   with the photo; used to match a later frame against the profile photo. */
+let capturedSignature = null;
+
+/* Builds a compact, scale/translation-invariant face signature from MediaPipe
+   landmarks: distances between stable anchor points, normalized by the
+   interocular distance. Two frames of the same person score close. */
+function faceSignatureFrom(result) {
+  const lm = result && result.faceLandmarks && result.faceLandmarks[0];
+  if (!lm || lm.length < 478) return null;
+  const left = lm[468], right = lm[473];
+  if (!left || !right) return null;
+  const iod = Math.hypot(left.x - right.x, left.y - right.y);
+  if (!isFinite(iod) || iod <= 0) return null;
+
+  // Anchor pairs (landmark ids) spanning eyes, nose, mouth and jaw.
+  const pairs = [
+    [33, 263], [1, 152], [61, 291], [0, 17], [1, 168], [168, 152],
+    [105, 334], [234, 454], [70, 300], [13, 14], [61, 199], [291, 199],
+  ];
+  const sig = pairs.map(([a, b]) => {
+    const p = lm[a], q = lm[b];
+    if (!p || !q) return 0;
+    return Math.hypot(p.x - q.x, p.y - q.y) / iod;
+  });
+  return sig;
+}
+
+/* Mean relative difference between two signatures; 0 is identical. */
+function signatureDistance(a, b) {
+  if (!a || !b || a.length !== b.length) return Infinity;
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) {
+    const denom = Math.max(Math.abs(a[i]), Math.abs(b[i]), 0.001);
+    sum += Math.abs(a[i] - b[i]) / denom;
+  }
+  return sum / a.length;
+}
+
+/* The demo threshold: same person, same pose scores well under this. */
+const FACE_MATCH_THRESHOLD = 0.18;
+
+function facesMatch(currentSig, profileSig) {
+  if (!currentSig || !profileSig) return null; // unknown — skip the check
+  return signatureDistance(currentSig, profileSig) <= FACE_MATCH_THRESHOLD;
+}
 
 /* Grabs a frame from the live video, cropped to the face area, as a JPEG data URL. */
 function captureProfilePhoto() {
@@ -807,6 +918,7 @@ async function trackFaceFrame() {
         lastFramePoints
       );
       lastFramePoints = verdict.metrics.points;
+      if (verdict.qualified) capturedSignature = faceSignatureFrom(result);
       applyCaptureSnapshot(captureGate.update(verdict, Date.now()));
     } catch {
       detectErrors++;
@@ -832,6 +944,7 @@ function startFaceTracking() {
   stopFaceTracking();
   lastFramePoints = null;
   capturedPhoto = null;
+  capturedSignature = null;
   lastVideoTime = -1;
   lastDetectAt = 0;
   if (captureGate) captureGate.reset();
@@ -858,10 +971,11 @@ function stopFaceTracking() {
 }
 
 function applyFaceCopy() {
-  $("#bio-title").textContent = t("bioTitle");
-  $("#bio-prompt").textContent = t("bioPrompt");
+  const verifying = state.bioMode === "verify";
+  $("#bio-title").textContent = verifying ? t("editVerifyTitle") : t("bioTitle");
+  $("#bio-prompt").textContent = verifying ? t("editVerifyPrompt") : t("bioPrompt");
   $("#bio-icon").querySelector("use").setAttribute("href", "#i-faceid");
-  if (!state.scanning) $("#scan-label").textContent = t("scanCta");
+  if (!state.scanning) $("#scan-label").textContent = verifying ? t("editVerifyCta") : t("scanCta");
   const text = $("#face-status-text");
   if (text) {
     text.textContent = faceState === "ready" ? t("faceReady") : reasonText(faceReason);
@@ -998,8 +1112,108 @@ async function runFaceAuth() {
   finishFlow();
 }
 
+/* ---------------- card edit with face verification ----------------
+   Editing a card is gated on the face matching the photo stored in the profile.
+   The card screen opens pre-filled; if the user changes any value, the save
+   requires another biometric pass and the new frame replaces the profile photo. */
+
+function startEditVerification(cardId) {
+  const card = state.cards.find((c) => c.id === cardId);
+  if (!card) return;
+  state.editCardId = cardId;
+  hapticImpact("light");
+  startBiometricFlow("verify");
+}
+
+/* Returns true when the captured face matches the profile photo, false on a
+   mismatch, and null when there is nothing to compare (no photo/signature). */
+function verifyAgainstProfile() {
+  const profile = loadProfile();
+  const profileSig = profile && profile.faceSignature;
+  if (!profileSig || !capturedSignature) return null;
+  return facesMatch(capturedSignature, profileSig);
+}
+
+function openEditCard(cardId) {
+  const card = state.cards.find((c) => c.id === cardId);
+  if (!card) return;
+  state.editingCard = { id: card.id, number: card.number, expiry: card.expiry, cvv: card.cvv || "" };
+  inpNumber.value = card.number;
+  inpExpiry.value = card.expiry;
+  inpCvv.value = card.cvv || "";
+  $("#page-title").textContent = t("editTitle");
+  $("#page-sub").textContent = t("editSub");
+  $("#btn-continue-label").textContent = t("editSave");
+  updatePreview();
+  updateValidity();
+  showScreen("add");
+}
+
+function closeEditCard() {
+  state.editingCard = null;
+  state.editCardId = null;
+  $("#page-title").textContent = t("pageTitle");
+  $("#page-sub").textContent = t("pageSub");
+  $("#btn-continue-label").textContent = t("continue");
+  showScreen("home");
+  renderHome();
+}
+
+function cardValuesChanged() {
+  const editing = state.editingCard;
+  if (!editing) return false;
+  return (
+    inpNumber.value !== editing.number ||
+    inpExpiry.value !== editing.expiry ||
+    inpCvv.value !== (editing.cvv || "")
+  );
+}
+
+function saveEditedCard() {
+  const editing = state.editingCard;
+  if (!editing) return;
+  const card = state.cards.find((c) => c.id === editing.id);
+  if (!card) return;
+  card.number = inpNumber.value;
+  card.expiry = inpExpiry.value;
+  card.cvv = inpCvv.value;
+  card.updatedAt = new Date().toISOString();
+  saveCards();
+  // A new frame was captured during the verification; it becomes the profile photo.
+  const profile = loadProfile();
+  if (profile && capturedPhoto) {
+    profile.photo = capturedPhoto;
+    if (capturedSignature) profile.faceSignature = capturedSignature;
+    profile.savedAt = new Date().toISOString();
+    saveProfileLocal(profile);
+  }
+  closeEditCard();
+  hapticNotify("success");
+  showProfileHint(t("editSaved"));
+}
+
 function finishFlow() {
   stopCamera();
+  const mode = state.bioMode;
+
+  if (mode === "verify") {
+    const match = verifyAgainstProfile();
+    if (match === false) {
+      showError(t("editMismatch"));
+      hapticNotify("error");
+      return; // stay on the bio screen so the user can retry
+    }
+    if (match === null) showHint(t("editNoPhoto"));
+    const cardId = state.editCardId;
+    setTimeout(() => openEditCard(cardId), match === null ? 900 : 0);
+    return;
+  }
+
+  if (mode === "edit") {
+    saveEditedCard();
+    return;
+  }
+
   const pending = state.pending;
   if (!pending) {
     showScreen("home");
@@ -1206,12 +1420,14 @@ async function submitProfile() {
 
   const v = profileFieldValues();
   const phone = selectedCountry.dial + v.phoneDigits;
+  const existing = loadProfile();
   const profile = {
     firstName: v.firstName,
     lastName: v.lastName,
     email: v.email,
     phone,
-    photo: capturedPhoto || (loadProfile() && loadProfile().photo) || null,
+    photo: capturedPhoto || (existing && existing.photo) || null,
+    faceSignature: capturedSignature || (existing && existing.faceSignature) || null,
     savedAt: new Date().toISOString(),
   };
 

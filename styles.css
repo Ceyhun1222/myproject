@@ -325,7 +325,7 @@ body.splash-active, html.splash-active { overflow: hidden; }
 .camera-stage {
   position: relative;
   width: 300px; height: 380px;
-  border-radius: 32px;
+  border-radius: 8%;
   overflow: hidden;
   background: var(--grad-card-inactive);
   box-shadow: var(--shadow-card);
@@ -335,25 +335,6 @@ body.splash-active, html.splash-active { overflow: hidden; }
   width: 100%; height: 100%;
   object-fit: cover;
   transform: scaleX(-1);
-}
-.oval-shade {
-  position: absolute; inset: 0;
-  background: rgba(15, 68, 86, 0.55);
-  -webkit-mask-image: radial-gradient(ellipse 120px 160px at 50% 50%, transparent 0 97%, #000 100%);
-  mask-image: radial-gradient(ellipse 120px 160px at 50% 50%, transparent 0 97%, #000 100%);
-}
-.oval-outline {
-  position: absolute; top: 50%; left: 50%;
-  width: 240px; height: 320px;
-  transform: translate(-50%, -50%);
-  border: 3px solid rgba(255, 255, 255, 0.92);
-  border-radius: 50%;
-  box-shadow: 0 0 24px rgba(0, 194, 209, 0.35), inset 0 0 24px rgba(0, 0, 0, 0.15);
-  transition: border-color .2s ease, box-shadow .2s ease;
-}
-.oval-outline.is-ready {
-  border-color: var(--success);
-  box-shadow: 0 0 28px rgba(34, 197, 94, 0.55), inset 0 0 24px rgba(0, 0, 0, 0.15);
 }
 .face-status {
   position: absolute; left: 50%; bottom: 14px;

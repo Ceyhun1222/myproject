@@ -641,7 +641,7 @@ function skinRatioInOval() {
 
 const svortPolicy = window.SvortCapturePolicy;
 const captureGate = svortPolicy ? new svortPolicy.CaptureGate() : null;
-let lastFrameMetrics = null;
+let lastFramePoints = null;
 
 const REASON_COPY = {
   distance_near: "faceTooClose",
@@ -669,10 +669,8 @@ function setFaceState(next, reason) {
   faceReason = reason || faceReason;
   const status = $("#face-status");
   const text = $("#face-status-text");
-  const outline = $("#oval-outline");
-  if (!status || !text || !outline) return;
+  if (!status || !text) return;
   const ready = next === "ready";
-  outline.classList.toggle("is-ready", ready);
   status.classList.toggle("is-ready", ready);
   if (changed) {
     text.textContent = ready ? t("faceReady") : reasonText(faceReason);
@@ -730,15 +728,19 @@ async function trackFaceFrame() {
     try {
       const result = landmarker.detectForVideo(video, now);
       detectErrors = 0;
-      const verdict = svortPolicy.evaluateFrame(result, { width: video.videoWidth }, lastFrameMetrics);
-      lastFrameMetrics = verdict.metrics;
+      const verdict = svortPolicy.evaluateFrame(
+        result,
+        { width: video.videoWidth, height: video.videoHeight },
+        lastFramePoints
+      );
+      lastFramePoints = verdict.metrics.points;
       applyCaptureSnapshot(captureGate.update(verdict, Date.now()));
     } catch {
       detectErrors++;
       // The graph stays in an error state after a failed frame; rebuild it.
       if (detectErrors >= 2) resetFaceLandmarker();
-      lastFrameMetrics = null;
-      applyCaptureSnapshot(captureGate.update({ ok: false, reason: "face_missing" }, Date.now()));
+      lastFramePoints = null;
+      applyCaptureSnapshot(captureGate.update({ face: false, reason: "face_missing" }, Date.now()));
     }
     return;
   }
@@ -747,14 +749,15 @@ async function trackFaceFrame() {
   lastDetectAt = now;
   const ratio = skinRatioInOval();
   const synthetic = ratio > 0.16
-    ? { ok: true, reason: "ok", metrics: { heightRatio: 0.22 } }
-    : { ok: false, reason: "face_missing", metrics: { heightRatio: 0 } };
+    ? { face: true, size: true, pose: true, eyes: true, gaze: true, motion: true,
+        qualified: true, reason: "ok", metrics: {} }
+    : { face: false, qualified: false, reason: "face_missing", metrics: {} };
   applyCaptureSnapshot(captureGate.update(synthetic, Date.now()));
 }
 
 function startFaceTracking() {
   stopFaceTracking();
-  lastFrameMetrics = null;
+  lastFramePoints = null;
   lastVideoTime = -1;
   lastDetectAt = 0;
   if (captureGate) captureGate.reset();
@@ -770,12 +773,11 @@ function stopFaceTracking() {
     clearInterval(faceTimer);
     faceTimer = null;
   }
-  lastFrameMetrics = null;
+  lastFramePoints = null;
   lastVideoTime = -1;
   if (captureGate) captureGate.reset();
   faceState = "searching";
   faceReason = "face_missing";
-  $("#oval-outline").classList.remove("is-ready");
   $("#face-status").classList.remove("is-ready");
   const bar = $("#capture-progress");
   if (bar) bar.classList.add("hidden");

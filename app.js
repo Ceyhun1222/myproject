@@ -507,6 +507,7 @@ function renderHome() {
   const list = $("#cards-list");
   list.innerHTML = "";
   state.cards.forEach((card) => list.appendChild(cardElement(card)));
+  renderHeaderAvatar();
 }
 
 /* ---------------- add card ---------------- */
@@ -1285,6 +1286,28 @@ function renderProfileAvatar(first, last) {
     initials.textContent = profileInitials(first, last);
     initials.classList.remove("hidden");
   }
+  renderHeaderAvatar();
+}
+
+/* The header avatar shows the saved profile photo (or initials) and opens the profile. */
+function renderHeaderAvatar() {
+  const btn = $("#btn-avatar");
+  if (!btn) return;
+  const profile = loadProfile();
+  const photo = profile && profile.photo;
+  btn.innerHTML = "";
+  if (photo) {
+    const img = document.createElement("img");
+    img.src = photo;
+    img.alt = "";
+    btn.appendChild(img);
+  } else if (profile && (profile.firstName || profile.lastName)) {
+    const span = document.createElement("span");
+    span.textContent = profileInitials(profile.firstName, profile.lastName);
+    btn.appendChild(span);
+  } else {
+    btn.innerHTML = '<svg class="icon"><use href="#i-person"/></svg>';
+  }
 }
 
 function renderPhoneMenu() {
@@ -1386,6 +1409,10 @@ function applyProfileCopy() {
 function openProfile() {
   const saved = loadProfile();
   selectedCountry = COUNTRIES[0];
+  if (saved && saved.phone) {
+    const match = COUNTRIES.find((c) => saved.phone.startsWith(c.dial));
+    if (match) selectedCountry = match;
+  }
   $("#phone-flag").textContent = selectedCountry.flag;
   $("#phone-dial").textContent = selectedCountry.dial;
   closePhoneMenu();
@@ -1397,7 +1424,7 @@ function openProfile() {
     $("#inp-first").value = saved.firstName || "";
     $("#inp-last").value = saved.lastName || "";
     $("#inp-email").value = saved.email || "";
-    const national = (saved.phone || "").replace(selectedCountry.dial, "");
+    const national = (saved.phone || "").slice(selectedCountry.dial.length);
     $("#inp-phone").value = national;
   } else {
     $("#inp-first").value = "";
@@ -1489,6 +1516,10 @@ function skipProfile() {
 $("#btn-profile-back").addEventListener("click", skipProfile);
 $("#btn-profile-skip").addEventListener("click", skipProfile);
 $("#btn-profile-save").addEventListener("click", submitProfile);
+$("#btn-avatar").addEventListener("click", () => {
+  hapticImpact("light");
+  openProfile();
+});
 $("#phone-code-btn").addEventListener("click", togglePhoneMenu);
 document.addEventListener("click", (e) => {
   if (!e.target.closest("#phone-code-btn") && !e.target.closest("#phone-menu")) closePhoneMenu();
